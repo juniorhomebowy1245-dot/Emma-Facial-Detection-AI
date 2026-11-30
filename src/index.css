@@ -1,0 +1,223 @@
+@import "tailwindcss";
+
+:root,
+html[data-theme="light"] {
+  --ink: #000000;
+  --ink-soft: rgba(0, 0, 0, 0.64);
+  --bg: #f6eaf2;
+  --surface: rgba(255, 255, 255, 0.34);
+  --surface-strong: rgba(255, 255, 255, 0.78);
+  --hairline: rgba(0, 0, 0, 0.55);
+  --hairline-soft: rgba(0, 0, 0, 0.16);
+  --glass: rgba(255, 255, 255, 0.22);
+  --glass-hover: rgba(255, 255, 255, 0.48);
+  --cta-bg: #000000;
+  --cta-fg: #f6eaf2;
+  --accent: #002aff;
+  --bust-blend: multiply;
+  --bust-filter: brightness(1.18) saturate(1.22);
+}
+
+html[data-theme="dark"] {
+  --ink: #f4f1f8;
+  --ink-soft: rgba(244, 241, 248, 0.66);
+  --bg: #090a0f;
+  --surface: rgba(18, 20, 30, 0.65);
+  --surface-strong: rgba(15, 17, 26, 0.92);
+  --hairline: rgba(244, 241, 248, 0.28);
+  --hairline-soft: rgba(244, 241, 248, 0.12);
+  --glass: rgba(255, 255, 255, 0.06);
+  --glass-hover: rgba(255, 255, 255, 0.12);
+  --cta-bg: #002aff;
+  --cta-fg: #ffffff;
+  --accent: #3b82f6;
+  --bust-blend: screen;
+  --bust-filter: brightness(1.08) saturate(1.25) contrast(1.05);
+}
+
+@layer base {
+  body {
+    font-family: 'Questrial', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+    transition: background-color 0.35s ease, color 0.35s ease;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+/* MindAI Hairline Glass Surfaces & Pill Controls */
+.mind-glass {
+  background: var(--glass);
+  border: 1.1px solid var(--hairline);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: opacity 0.25s ease, background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.mind-panel {
+  background: var(--surface);
+  border: 1.2px solid var(--hairline-soft);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.mind-popover {
+  background: var(--surface-strong);
+  border: 1.2px solid var(--hairline);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+
+.mind-tag {
+  border: 1.2px solid var(--hairline);
+  border-radius: 9999px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: var(--ink);
+  transition: opacity 0.25s ease, background-color 0.25s ease;
+}
+
+.mind-tag:hover {
+  background: var(--glass-hover);
+}
+
+.mind-tag-active {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  border: 1.2px solid var(--cta-bg);
+}
+
+.mind-cta {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  border: 1.2px solid var(--cta-bg);
+  border-radius: 9999px;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.mind-cta:hover:not(:disabled) {
+  opacity: 0.86;
+}
+
+.mind-circle-btn {
+  border-radius: 50%;
+  border: 1.1px solid var(--hairline);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  transition: opacity 0.25s ease, background-color 0.25s ease;
+}
+
+.mind-circle-btn:hover {
+  background: var(--glass-hover);
+}
+
+/* Masked Translucent Iridescent Bust Backdrop */
+.bust-backdrop {
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0, #000 8%, #000 92%, transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 10%, #000 100%);
+  mask-image:
+    linear-gradient(to right, transparent 0, #000 8%, #000 92%, transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 10%, #000 100%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+.bust-video {
+  mix-blend-mode: var(--bust-blend);
+  filter: var(--bust-filter);
+}
+
+/* GPU-composited animations (transform & opacity only) */
+@keyframes heroRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bustEntrance {
+  from {
+    opacity: 0;
+    transform: scale(1.028);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes scanSweep {
+  0% {
+    transform: translateY(-20px);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(420px);
+    opacity: 0;
+  }
+}
+
+@keyframes pulseRing {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.45;
+  }
+}
+
+.animate-hero-rise {
+  animation: heroRise 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-bust-enter {
+  animation: bustEntrance 1.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-scan-sweep {
+  animation: scanSweep 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-pulse-ring {
+  animation: pulseRing 2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-hero-rise,
+  .animate-bust-enter,
+  .animate-scan-sweep,
+  .animate-pulse-ring {
+    animation: none !important;
+    transition: none !important;
+  }
+}
