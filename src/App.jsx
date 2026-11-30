@@ -347,16 +347,18 @@ export default function App() {
       drawBoxesOnCanvas(imgEl, [], w, h, { skipCrops: true });
       startScanFeedback('Running Ultralytics detection...');
       try {
-        let blobToSend = explicitFile;
-        if (!blobToSend) {
-          const off = document.createElement('canvas');
-          off.width = w;
-          off.height = h;
-          off.getContext('2d').drawImage(imgEl, 0, 0, w, h);
-          blobToSend = await new Promise((resolve) =>
-            off.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
-          );
-        }
+        // Normalize EXIF orientation and cap max dimension at 1280px for fast, aligned mobile uploads
+        const maxDim = 1280;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const sendW = Math.max(1, Math.round(w * scale));
+        const sendH = Math.max(1, Math.round(h * scale));
+        const off = document.createElement('canvas');
+        off.width = sendW;
+        off.height = sendH;
+        off.getContext('2d').drawImage(imgEl, 0, 0, sendW, sendH);
+        const blobToSend = await new Promise((resolve) =>
+          off.toBlob((b) => resolve(b), 'image/jpeg', 0.9)
+        );
 
         const prediction = await predictImageBlob(blobToSend, {
           conf: confOverride,
