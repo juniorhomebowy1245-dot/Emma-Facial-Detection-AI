@@ -68,6 +68,7 @@ export default function App() {
 
   // Webcam & RTSP state
   const [isStreaming, setIsStreaming] = useState(false);
+  const [autoTrackLive, setAutoTrackLive] = useState(true);
   const [rtspUrl, setRtspUrl] = useState('rtsp://user:password@camera.example.com:554/stream');
   const [rtspActive, setRtspActive] = useState(false);
   const [rtspEvents, setRtspEvents] = useState([]);
@@ -80,6 +81,8 @@ export default function App() {
   const fileInputRef = useRef(null);
   const rtspAbortRef = useRef(null);
   const isFirstSliderRender = useRef(true);
+  const liveDetectionsRef = useRef([]);
+  const liveInFlightRef = useRef(false);
 
   // Sync theme attribute to <html>
   useEffect(() => {
@@ -214,13 +217,13 @@ export default function App() {
     checkCloudHealth().then((res) => setCloudOnline(res.online));
   }, []);
 
-  // Draw image + Ultralytics bounding boxes onto canvas
+  // Draw image + high-visibility Ultralytics bounding boxes onto canvas
   const drawBoxesOnCanvas = useCallback(
-    (source, detections, width, height) => {
+    (source, detections, width, height, { skipCrops = false } = {}) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      canvas.width = width;
-      canvas.height = height;
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
 
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, width, height);
@@ -243,42 +246,91 @@ export default function App() {
         const bh = Math.max(1, y2 - y1);
 
         const strokeColor = det.isEmma ? '#002aff' : '#f59e0b';
+        const fillTint = det.isEmma ? 'rgba(0, 42, 255, 0.12)' : 'rgba(245, 158, 11, 0.12)';
+        const lineW = Math.max(3, Math.round(width / 240));
 
+        // Subtle translucent highlight inside bounding box
+        ctx.fillStyle = fillTint;
+        ctx.fillRect(x1, y1, bw, bh);
+
+        // Main bounding box outline
         ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = Math.max(2.5, Math.round(width / 320));
+        ctx.lineWidth = lineW;
         ctx.strokeRect(x1, y1, bw, bh);
 
+        // Prominent corner reticle brackets
+        const cornerLen = Math.min(bw * 0.28, bh * 0.28, Math.max(14, Math.round(width / 35)));
+        ctx.lineWidth = Math.max(4, lineW + 1.5);
+        ctx.beginPath();
+        // Top-left
+        ctx.moveTo(x1, y1 + cornerLen);
+        ctx.lineTo(x1, y1);
+        ctx.lineTo(x1 + cornerLen, y1);
+        // Top-right
+        ctx.moveTo(x2 - cornerLen, y1);
+        ctx.lineTo(x2, y1);
+        ctx.lineTo(x2, y1 + cornerLen);
+        // Bottom-left
+        ctx.moveTo(x1, y2 - cornerLen);
+        ctx.lineTo(x1, y2);
+        ctx.lineTo(x1 + cornerLen, y2);
+        // Bottom-right
+        ctx.moveTo(x2 - cornerLen, y2);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, y2 - cornerLen);
+        ctx.stroke();
+
+        // High-contrast pill label badge indicating the person
         const pct = `${(det.confidence * 100).toFixed(1)}%`;
-        const labelText = showConfidencePct ? `${det.name} ${pct}` : det.name;
-        const fontSize = Math.max(16, Math.round(width / 38));
+        const labelText = showConfidencePct ? `${det.name} • ${pct}` : det.name;
+        const fontSize = Math.max(15, Math.round(width / 40));
         ctx.font = `700 ${fontSize}px Questrial, system-ui, sans-serif`;
-        ctx.fillStyle = strokeColor;
-        ctx.textBaseline = 'bottom';
 
         const metrics = ctx.measureText(labelText);
-        const textX = Math.max(4, x1 + (bw - metrics.width) / 2);
-        const textY = Math.max(fontSize + 4, y1 - 6);
-        ctx.fillText(labelText, textX, textY);
+        const padX = Math.max(10, Math.round(fontSize * 0.55));
+        const padY = Math.max(5, Math.round(fontSize * 0.3));
+        const pillW = metrics.width + padX * 2;
+        const pillH = fontSize + padY * 2;
 
-        try {
-          const c = document.createElement('canvas');
-          c.width = 112;
-          c.height = 112;
-          const cctx = c.getContext('2d');
-          cctx.drawImage(source, x1, y1, bw, bh, 0, 0, 112, 112);
-          extracted.push({
-            id: det.id,
-            name: det.name,
-            confidence: pct,
-            isEmma: det.isEmma,
-            src: c.toDataURL('image/jpeg', 0.9),
-          });
-        } catch {
-          // ignore crop errors
+        const pillX = Math.min(Math.max(4, x1), Math.max(4, width - pillW - 4));
+        const pillY = y1 - pillH - 6 >= 4 ? y1 - pillH - 6 : y1 + 4;
+
+        ctx.fillStyle = strokeColor;
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+        } else {
+          ctx.rect(pillX, pillY, pillW, pillH);
+        }
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labelText, pillX + padX, pillY + pillH / 2 + 1);
+
+        if (!skipCrops) {
+          try {
+            const c = document.createElement('canvas');
+            c.width = 112;
+            c.height = 112;
+            const cctx = c.getContext('2d');
+            cctx.drawImage(source, x1, y1, bw, bh, 0, 0, 112, 112);
+            extracted.push({
+              id: det.id,
+              name: det.name,
+              confidence: pct,
+              isEmma: det.isEmma,
+              src: c.toDataURL('image/jpeg', 0.9),
+            });
+          } catch {
+            // ignore crop errors
+          }
         }
       });
 
-      setFaceCrops(extracted);
+      if (!skipCrops) {
+        setFaceCrops(extracted);
+      }
     },
     [showConfidencePct, singleTargetOnly]
   );
@@ -291,6 +343,8 @@ export default function App() {
       const w = imgEl.naturalWidth || imgEl.width;
       const h = imgEl.naturalHeight || imgEl.height;
 
+      // Render image immediately before inference completes
+      drawBoxesOnCanvas(imgEl, [], w, h, { skipCrops: true });
       startScanFeedback('Running Ultralytics detection...');
       try {
         let blobToSend = explicitFile;
@@ -380,25 +434,28 @@ export default function App() {
       videoRef.current.srcObject.getTracks().forEach((t) => t.stop());
       videoRef.current.srcObject = null;
     }
+    liveDetectionsRef.current = [];
+    liveInFlightRef.current = false;
     setIsStreaming(false);
     stopScanFeedback();
   }, [stopScanFeedback]);
 
-  const captureWebcamAndPredict = useCallback(async () => {
+  const captureWebcamAndPredict = useCallback(async ({ silent = false } = {}) => {
     const video = videoRef.current;
-    if (!video || video.readyState < 2) return;
+    if (!video || video.readyState < 2 || liveInFlightRef.current) return;
     const w = video.videoWidth;
     const h = video.videoHeight;
     if (!w || !h) return;
 
-    startScanFeedback('Capturing webcam frame...');
+    liveInFlightRef.current = true;
+    if (!silent) startScanFeedback('Capturing webcam frame...');
     try {
       const off = document.createElement('canvas');
       off.width = w;
       off.height = h;
       off.getContext('2d').drawImage(video, 0, 0, w, h);
       const blob = await new Promise((resolve) =>
-        off.toBlob((b) => resolve(b), 'image/jpeg', 0.9)
+        off.toBlob((b) => resolve(b), 'image/jpeg', 0.85)
       );
       const prediction = await predictImageBlob(blob, {
         conf,
@@ -409,17 +466,54 @@ export default function App() {
       });
       setCloudOnline(true);
       setResultData(prediction);
+      liveDetectionsRef.current = prediction.detections;
       drawBoxesOnCanvas(video, prediction.detections, w, h);
     } catch (err) {
-      setErrorMessage(err.message || 'Webcam inference error.');
+      if (!silent) setErrorMessage(err.message || 'Webcam inference error.');
+      liveDetectionsRef.current = [];
       drawBoxesOnCanvas(video, [], w, h);
     } finally {
-      stopScanFeedback();
+      liveInFlightRef.current = false;
+      if (!silent) stopScanFeedback();
     }
   }, [conf, iou, drawBoxesOnCanvas, startScanFeedback, stopScanFeedback]);
 
+  // Continuous live video feed + bounding box overlay in Camera mode
+  useEffect(() => {
+    if (mode !== 'webcam' || !isStreaming) return;
+    let rafId = 0;
+
+    const renderFrame = () => {
+      const video = videoRef.current;
+      if (video && video.readyState >= 2 && video.videoWidth > 0) {
+        drawBoxesOnCanvas(
+          video,
+          liveDetectionsRef.current,
+          video.videoWidth,
+          video.videoHeight,
+          { skipCrops: true }
+        );
+      }
+      rafId = requestAnimationFrame(renderFrame);
+    };
+
+    rafId = requestAnimationFrame(renderFrame);
+    return () => cancelAnimationFrame(rafId);
+  }, [mode, isStreaming, drawBoxesOnCanvas]);
+
+  // Periodic live bounding box detection when Auto-Track is active
+  useEffect(() => {
+    if (mode !== 'webcam' || !isStreaming || !autoTrackLive) return;
+    captureWebcamAndPredict({ silent: true });
+    const interval = setInterval(() => {
+      captureWebcamAndPredict({ silent: true });
+    }, 900);
+    return () => clearInterval(interval);
+  }, [mode, isStreaming, autoTrackLive, captureWebcamAndPredict]);
+
   const startCamera = async () => {
     setErrorMessage(null);
+    liveDetectionsRef.current = [];
     if (!window.isSecureContext && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
       setErrorMessage('Webcam access requires HTTPS (secure context).');
       return;
@@ -967,7 +1061,16 @@ export default function App() {
             {mode === 'webcam' && isStreaming && (
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <button
-                  onClick={captureWebcamAndPredict}
+                  onClick={() => setAutoTrackLive((v) => !v)}
+                  className={`py-2.5 px-4 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition ${
+                    autoTrackLive ? 'mind-tag-active rounded-full' : 'mind-tag opacity-85'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>{autoTrackLive ? 'Live Box: ON' : 'Live Box: OFF'}</span>
+                </button>
+                <button
+                  onClick={() => captureWebcamAndPredict({ silent: false })}
                   disabled={isScanning}
                   className="flex-1 py-2.5 px-5 mind-cta text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
