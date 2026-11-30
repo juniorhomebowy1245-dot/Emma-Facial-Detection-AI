@@ -68,6 +68,7 @@ export default function App() {
 
   // Webcam & RTSP state
   const [isStreaming, setIsStreaming] = useState(false);
+  const [isCapturedFrozen, setIsCapturedFrozen] = useState(false);
   const [autoTrackLive, setAutoTrackLive] = useState(true);
   const [rtspUrl, setRtspUrl] = useState('rtsp://user:password@camera.example.com:554/stream');
   const [rtspActive, setRtspActive] = useState(false);
@@ -83,6 +84,7 @@ export default function App() {
   const isFirstSliderRender = useRef(true);
   const liveDetectionsRef = useRef([]);
   const liveInFlightRef = useRef(false);
+  const capturedCanvasRef = useRef(null);
 
   // Sync theme attribute to <html>
   useEffect(() => {
@@ -407,11 +409,16 @@ export default function App() {
   }, [conf, iou]);
 
   useEffect(() => {
-    if (mode !== 'upload' || !resultData || !imageRef.current) return;
-    const el = imageRef.current;
-    const w = el.naturalWidth || el.width;
-    const h = el.naturalHeight || el.height;
-    if (w && h) drawBoxesOnCanvas(el, resultData.detections, w, h);
+    if (!resultData) return;
+    if (mode === 'upload' && imageRef.current) {
+      const el = imageRef.current;
+      const w = el.naturalWidth || el.width;
+      const h = el.naturalHeight || el.height;
+      if (w && h) drawBoxesOnCanvas(el, resultData.detections, w, h);
+    } else if (mode === 'webcam' && isCapturedFrozen && capturedCanvasRef.current) {
+      const c = capturedCanvasRef.current;
+      drawBoxesOnCanvas(c, resultData.detections, c.width, c.height);
+    }
   }, [showConfidencePct, singleTargetOnly]);
 
   const handleFileSelect = (file) => {
@@ -438,26 +445,52 @@ export default function App() {
     }
     liveDetectionsRef.current = [];
     liveInFlightRef.current = false;
+    capturedCanvasRef.current = null;
+    setIsCapturedFrozen(false);
     setIsStreaming(false);
     stopScanFeedback();
   }, [stopScanFeedback]);
 
+  const resumeLiveCamera = useCallback(() => {
+    capturedCanvasRef.current = null;
+    liveDetectionsRef.current = [];
+    setIsCapturedFrozen(false);
+  }, []);
+
   const captureWebcamAndPredict = useCallback(async ({ silent = false } = {}) => {
     const video = videoRef.current;
-    if (!video || video.readyState < 2 || liveInFlightRef.current) return;
+    if (!video || video.readyState < 2) return;
+    if (silent && liveInFlightRef.current) return;
     const w = video.videoWidth;
     const h = video.videoHeight;
     if (!w || !h) return;
 
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    off.getContext('2d').drawImage(video, 0, 0, w, h);
+
+    // Freeze the exact captured frame immediately on manual capture so it sticks with the bounding box
+    if (!silent) {
+      capturedCanvasRef.current = off;
+      setIsCapturedFrozen(true);
+      drawBoxesOnCanvas(off, [], w, h, { skipCrops: true });
+      startScanFeedback('Capturing & matching face...');
+    }
+
     liveInFlightRef.current = true;
-    if (!silent) startScanFeedback('Capturing webcam frame...');
     try {
-      const off = document.createElement('canvas');
-      off.width = w;
-      off.height = h;
-      off.getContext('2d').drawImage(video, 0, 0, w, h);
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(w, h));
+      const sendW = Math.max(1, Math.round(w * scale));
+      const sendH = Math.max(1, Math.round(h * scale));
+      const sendCanvas = document.createElement('canvas');
+      sendCanvas.width = sendW;
+      sendCanvas.height = sendH;
+      sendCanvas.getContext('2d').drawImage(off, 0, 0, sendW, sendH);
+
       const blob = await new Promise((resolve) =>
-        off.toBlob((b) => resolve(b), 'image/jpeg', 0.85)
+        sendCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.88)
       );
       const prediction = await predictImageBlob(blob, {
         conf,
@@ -469,20 +502,23 @@ export default function App() {
       setCloudOnline(true);
       setResultData(prediction);
       liveDetectionsRef.current = prediction.detections;
-      drawBoxesOnCanvas(video, prediction.detections, w, h);
+      drawBoxesOnCanvas(!silent ? off : video, prediction.detections, w, h);
     } catch (err) {
-      if (!silent) setErrorMessage(err.message || 'Webcam inference error.');
-      liveDetectionsRef.current = [];
-      drawBoxesOnCanvas(video, [], w, h);
+      if (!silent) {
+        setErrorMessage(err.message || 'Webcam inference error.');
+        drawBoxesOnCanvas(off, [], w, h);
+      } else {
+        liveDetectionsRef.current = [];
+      }
     } finally {
       liveInFlightRef.current = false;
       if (!silent) stopScanFeedback();
     }
   }, [conf, iou, drawBoxesOnCanvas, startScanFeedback, stopScanFeedback]);
 
-  // Continuous live video feed + bounding box overlay in Camera mode
+  // Continuous live video feed + bounding box overlay in Camera mode (paused when a capture is frozen)
   useEffect(() => {
-    if (mode !== 'webcam' || !isStreaming) return;
+    if (mode !== 'webcam' || !isStreaming || isCapturedFrozen) return;
     let rafId = 0;
 
     const renderFrame = () => {
@@ -501,21 +537,23 @@ export default function App() {
 
     rafId = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(rafId);
-  }, [mode, isStreaming, drawBoxesOnCanvas]);
+  }, [mode, isStreaming, isCapturedFrozen, drawBoxesOnCanvas]);
 
-  // Periodic live bounding box detection when Auto-Track is active
+  // Periodic live bounding box detection when Auto-Track is active (paused when frozen)
   useEffect(() => {
-    if (mode !== 'webcam' || !isStreaming || !autoTrackLive) return;
+    if (mode !== 'webcam' || !isStreaming || !autoTrackLive || isCapturedFrozen) return;
     captureWebcamAndPredict({ silent: true });
     const interval = setInterval(() => {
       captureWebcamAndPredict({ silent: true });
     }, 900);
     return () => clearInterval(interval);
-  }, [mode, isStreaming, autoTrackLive, captureWebcamAndPredict]);
+  }, [mode, isStreaming, autoTrackLive, isCapturedFrozen, captureWebcamAndPredict]);
 
   const startCamera = async () => {
     setErrorMessage(null);
     liveDetectionsRef.current = [];
+    capturedCanvasRef.current = null;
+    setIsCapturedFrozen(false);
     if (!window.isSecureContext && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
       setErrorMessage('Webcam access requires HTTPS (secure context).');
       return;
@@ -1062,23 +1100,35 @@ export default function App() {
 
             {mode === 'webcam' && isStreaming && (
               <div className="flex flex-col sm:flex-row gap-2.5">
-                <button
-                  onClick={() => setAutoTrackLive((v) => !v)}
-                  className={`py-2.5 px-4 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition ${
-                    autoTrackLive ? 'mind-tag-active rounded-full' : 'mind-tag opacity-85'
-                  }`}
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  <span>{autoTrackLive ? 'Live Box: ON' : 'Live Box: OFF'}</span>
-                </button>
-                <button
-                  onClick={() => captureWebcamAndPredict({ silent: false })}
-                  disabled={isScanning}
-                  className="flex-1 py-2.5 px-5 mind-cta text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <Camera className="w-4 h-4" />
-                  <span>Capture & Detect Emma</span>
-                </button>
+                {!isCapturedFrozen ? (
+                  <>
+                    <button
+                      onClick={() => setAutoTrackLive((v) => !v)}
+                      className={`py-2.5 px-4 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition ${
+                        autoTrackLive ? 'mind-tag-active rounded-full' : 'mind-tag opacity-85'
+                      }`}
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>{autoTrackLive ? 'Live Box: ON' : 'Live Box: OFF'}</span>
+                    </button>
+                    <button
+                      onClick={() => captureWebcamAndPredict({ silent: false })}
+                      disabled={isScanning}
+                      className="flex-1 py-2.5 px-5 mind-cta text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>Capture & Detect Emma</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={resumeLiveCamera}
+                    className="flex-1 py-2.5 px-5 mind-cta text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>Resume Live Camera</span>
+                  </button>
+                )}
                 <button
                   onClick={stopCamera}
                   className="py-2.5 px-5 rounded-full bg-rose-600/15 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-semibold transition cursor-pointer"
